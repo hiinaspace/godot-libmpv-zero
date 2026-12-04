@@ -636,24 +636,37 @@ double MpvCore::get_time_pos() const {
 	return time_pos;
 }
 
+static int64_t mono_us_now() {
+	timespec ts{};
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return int64_t(ts.tv_sec) * 1000000 + ts.tv_nsec / 1000;
+}
+
 Dictionary MpvCore::get_position_now() const {
 	// Read synchronously, at the moment of the call: the observed-property copy (get_time_pos)
-	// is only refreshed when the host drains mpv's events, once per host frame. The clock is
-	// read right after the property, so the pair is one sample. Between a load or seek and its
-	// playback restart both positions are left NaN (events queued before the command are stale).
+	// is only refreshed when the host drains mpv's events, once per host frame. The audio position
+	// is the one that tracks the sound at the sink; the video position is read only when it is
+	// missing (one call in the normal case). The clock is read before and after and the sample
+	// is stamped at the middle; "dur_us" is how long the call took (it waits for mpv's core).
+	// Between a load or seek and its playback restart both are NaN (events queued before the
+	// command are stale).
 	Dictionary r;
 	const double nan = std::nan("");
 	r["audio_pts"] = nan;
 	r["time_pos"] = nan;
-	timespec ts{};
+	const int64_t t0 = mono_us_now();
 	if (initialized && !position_hold && get_dispatch().get_property) {
 		double v = nan;
-		if (get_dispatch().get_property(handle, "audio-pts", MPV_FORMAT_DOUBLE, &v) >= 0) r["audio_pts"] = v;
-		v = nan;
-		if (get_dispatch().get_property(handle, "time-pos", MPV_FORMAT_DOUBLE, &v) >= 0) r["time_pos"] = v;
+		if (get_dispatch().get_property(handle, "audio-pts", MPV_FORMAT_DOUBLE, &v) >= 0 && v == v) {
+			r["audio_pts"] = v;
+		} else {
+			v = nan;
+			if (get_dispatch().get_property(handle, "time-pos", MPV_FORMAT_DOUBLE, &v) >= 0) r["time_pos"] = v;
+		}
 	}
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	r["t_us"] = int64_t(ts.tv_sec) * 1000000 + ts.tv_nsec / 1000;
+	const int64_t t1 = mono_us_now();
+	r["t_us"] = (t0 + t1) / 2;
+	r["dur_us"] = t1 - t0;
 	return r;
 }
 
