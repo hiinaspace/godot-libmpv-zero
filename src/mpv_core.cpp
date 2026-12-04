@@ -22,7 +22,7 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-enum ObservedProperty : uint64_t { TIME_POS = 1, DURATION, WIDTH, HEIGHT, PAUSED, EOF_REACHED, BUFFERING, SPEED, TRACKS, SUBTITLE, SEEKABLE, PARTIALLY_SEEKABLE };
+enum ObservedProperty : uint64_t { TIME_POS = 1, DURATION, WIDTH, HEIGHT, PAUSED, EOF_REACHED, BUFFERING, SPEED, TRACKS, SUBTITLE, SEEKABLE, PARTIALLY_SEEKABLE, AUDIO_PTS };
 struct PropertyObservation { ObservedProperty id; const char *name; mpv_format format; };
 constexpr PropertyObservation observed_properties[] = {
 	{SEEKABLE, "seekable", MPV_FORMAT_FLAG},
@@ -32,6 +32,10 @@ constexpr PropertyObservation observed_properties[] = {
 	{WIDTH, "width", MPV_FORMAT_INT64}, {HEIGHT, "height", MPV_FORMAT_INT64},
 	{BUFFERING, "paused-for-cache", MPV_FORMAT_FLAG}, {SPEED, "speed", MPV_FORMAT_DOUBLE},
 	{PAUSED, "pause", MPV_FORMAT_FLAG}, {EOF_REACHED, "eof-reached", MPV_FORMAT_FLAG},
+	// The heard position: unlike time-pos (the last displayed frame, which only moves as fast as
+	// the host presents frames) it follows the audio output, so it stays right in a window that
+	// is rendering slowly or not at all.
+	{AUDIO_PTS, "audio-pts", MPV_FORMAT_DOUBLE},
 };
 
 struct MpvDispatch {
@@ -272,6 +276,7 @@ void MpvCore::shutdown() {
 	loading = false;
 	loaded_path = "";
 	time_pos = 0.0;
+	audio_pts_reset();
 	duration = 0.0;
 	seekable = false;
 	partially_seekable = false;
@@ -295,6 +300,7 @@ void MpvCore::load_file(const String &p_path) {
 	get_dispatch().command_async(handle, 0, subtitle_auto);
 	loaded_path = p_path;
 	time_pos = 0.0;
+	audio_pts_reset();
 	duration = 0.0;
 	seekable = false;
 	partially_seekable = false;
@@ -369,6 +375,7 @@ void MpvCore::stop() {
 		}
 	}
 	time_pos = 0.0;
+	audio_pts_reset();
 	playback_state = PlaybackState::STOPPED;
 	file_loaded = false;
 	eof_reached = false;
@@ -404,6 +411,7 @@ void MpvCore::seek(double p_seconds) {
 	}
 
 	time_pos = std::max(0.0, p_seconds);
+	audio_pts_reset();
 	seeking = true;
 	const String seconds_string = String::num(time_pos);
 	const CharString seconds_utf8 = seconds_string.utf8();
@@ -475,6 +483,11 @@ MpvCore::PollResult MpvCore::poll() {
 							result.position_changed |= time_pos != value;
 							time_pos = value;
 						}
+						break;
+					case AUDIO_PTS:
+						// Ignored between a load/seek and its playback restart: events queued before
+						// the command still carry the old position.
+						audio_pts = property->format == MPV_FORMAT_DOUBLE && !audio_pts_hold ? *static_cast<double *>(property->data) : std::nan("");
 						break;
 					case DURATION:
 						if (property->format == MPV_FORMAT_DOUBLE) duration = *static_cast<double *>(property->data);
@@ -561,6 +574,7 @@ MpvCore::PollResult MpvCore::poll() {
 				eof_reached = ended_at_eof;
 				seeking = false;
 				time_pos = 0.0;
+				audio_pts_reset();
 				video_width = 0;
 				video_height = 0;
 				if (end_file && end_file->reason == MPV_END_FILE_REASON_ERROR) {
@@ -581,6 +595,7 @@ MpvCore::PollResult MpvCore::poll() {
 				status = "seeking";
 				break;
 			case MPV_EVENT_PLAYBACK_RESTART:
+				audio_pts_hold = false;
 				seeking = false;
 				status = "playback restarted";
 				result.playback_restarted = true;
@@ -625,6 +640,15 @@ const String &MpvCore::get_loaded_path() const {
 
 double MpvCore::get_time_pos() const {
 	return time_pos;
+}
+
+double MpvCore::get_audio_pts() const {
+	return audio_pts;
+}
+
+void MpvCore::audio_pts_reset() {
+	audio_pts = std::nan("");
+	audio_pts_hold = true;
 }
 
 double MpvCore::get_duration() const {

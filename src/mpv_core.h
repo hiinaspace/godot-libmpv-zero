@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cmath>
+
 #include "mini_mpv_client.h"
 
 #include <godot_cpp/variant/string.hpp>
@@ -57,6 +59,8 @@ public:
 
 	const godot::String &get_loaded_path() const;
 	double get_time_pos() const;
+	// Position of the sound being played (NaN until playback restarts after a load or seek).
+	double get_audio_pts() const;
 	double get_duration() const;
 	int get_video_width() const;
 	int get_video_height() const;
@@ -77,6 +81,9 @@ private:
 	bool initialized = false;
 	godot::String loaded_path;
 	double time_pos = 0.0;
+	double audio_pts = std::nan("");
+	bool audio_pts_hold = true;
+	void audio_pts_reset();
 	double duration = 0.0;
 	double speed = 1.0;
 	bool buffering = false;
