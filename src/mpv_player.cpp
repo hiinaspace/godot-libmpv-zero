@@ -61,6 +61,7 @@ void MPVPlayer::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("subtitle_tracks_changed"));
 	ClassDB::bind_method(D_METHOD("set_playback_speed", "speed"), &MPVPlayer::set_playback_speed);
 	ClassDB::bind_method(D_METHOD("get_playback_state"), &MPVPlayer::get_playback_state);
+	ClassDB::bind_method(D_METHOD("get_position_now"), &MPVPlayer::get_position_now);
 	ClassDB::bind_method(D_METHOD("set_source", "source"), &MPVPlayer::set_source);
 	ClassDB::bind_method(D_METHOD("get_source"), &MPVPlayer::get_source);
 	ClassDB::bind_method(D_METHOD("set_autoplay", "enabled"), &MPVPlayer::set_autoplay);
@@ -261,6 +262,10 @@ void MPVPlayer::stop() {
 
 bool MPVPlayer::set_playback_speed(double p_speed) {
 	return mpv_core && mpv_core->set_speed(p_speed);
+}
+
+Dictionary MPVPlayer::get_position_now() const {
+	return mpv_core ? mpv_core->get_position_now() : Dictionary();
 }
 
 Dictionary MPVPlayer::get_playback_state() const {

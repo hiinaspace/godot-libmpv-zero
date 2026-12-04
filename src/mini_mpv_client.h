@@ -14,4 +14,5 @@ using PFN_mpv_wait_event = decltype(&mpv_wait_event);
 using PFN_mpv_godot_audio_set_sink = decltype(&mpv_godot_audio_set_sink);
 
 using PFN_mpv_observe_property = decltype(&mpv_observe_property);
+using PFN_mpv_get_property = decltype(&mpv_get_property);
 using PFN_mpv_request_log_messages = decltype(&mpv_request_log_messages);

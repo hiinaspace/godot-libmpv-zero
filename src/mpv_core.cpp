@@ -1,6 +1,7 @@
 #include "mpv_core.h"
 
 #include <cstdlib>
+#include <time.h>
 #include "mini_mpv_client.h"
 #include "runtime_library_utils.h"
 
@@ -45,6 +46,7 @@ struct MpvDispatch {
 	PFN_mpv_set_property_async set_property_async = nullptr;
 	PFN_mpv_wait_event wait_event = nullptr;
 	PFN_mpv_observe_property observe_property = nullptr;
+	PFN_mpv_get_property get_property = nullptr;
 	PFN_mpv_request_log_messages request_log_messages = nullptr;
 	PFN_mpv_godot_audio_set_sink set_godot_audio_sink = nullptr;
 };
@@ -113,6 +115,7 @@ bool load_mpv_dispatch(String &r_error) {
 	dispatch.set_property_async = reinterpret_cast<PFN_mpv_set_property_async>(runtime_symbol(dispatch.library, "mpv_set_property_async"));
 	dispatch.wait_event = reinterpret_cast<PFN_mpv_wait_event>(runtime_symbol(dispatch.library, "mpv_wait_event"));
 	dispatch.observe_property = reinterpret_cast<PFN_mpv_observe_property>(runtime_symbol(dispatch.library, "mpv_observe_property"));
+	dispatch.get_property = reinterpret_cast<PFN_mpv_get_property>(runtime_symbol(dispatch.library, "mpv_get_property"));
 	dispatch.request_log_messages = reinterpret_cast<PFN_mpv_request_log_messages>(runtime_symbol(dispatch.library, "mpv_request_log_messages"));
 	dispatch.set_godot_audio_sink = reinterpret_cast<PFN_mpv_godot_audio_set_sink>(runtime_symbol(dispatch.library, "mpv_godot_audio_set_sink"));
 
@@ -272,6 +275,7 @@ void MpvCore::shutdown() {
 	loading = false;
 	loaded_path = "";
 	time_pos = 0.0;
+	position_hold = true;
 	duration = 0.0;
 	seekable = false;
 	partially_seekable = false;
@@ -295,6 +299,7 @@ void MpvCore::load_file(const String &p_path) {
 	get_dispatch().command_async(handle, 0, subtitle_auto);
 	loaded_path = p_path;
 	time_pos = 0.0;
+	position_hold = true;
 	duration = 0.0;
 	seekable = false;
 	partially_seekable = false;
@@ -369,6 +374,7 @@ void MpvCore::stop() {
 		}
 	}
 	time_pos = 0.0;
+	position_hold = true;
 	playback_state = PlaybackState::STOPPED;
 	file_loaded = false;
 	eof_reached = false;
@@ -404,6 +410,7 @@ void MpvCore::seek(double p_seconds) {
 	}
 
 	time_pos = std::max(0.0, p_seconds);
+	position_hold = true;
 	seeking = true;
 	const String seconds_string = String::num(time_pos);
 	const CharString seconds_utf8 = seconds_string.utf8();
@@ -561,6 +568,7 @@ MpvCore::PollResult MpvCore::poll() {
 				eof_reached = ended_at_eof;
 				seeking = false;
 				time_pos = 0.0;
+	position_hold = true;
 				video_width = 0;
 				video_height = 0;
 				if (end_file && end_file->reason == MPV_END_FILE_REASON_ERROR) {
@@ -581,6 +589,7 @@ MpvCore::PollResult MpvCore::poll() {
 				status = "seeking";
 				break;
 			case MPV_EVENT_PLAYBACK_RESTART:
+				position_hold = false;
 				seeking = false;
 				status = "playback restarted";
 				result.playback_restarted = true;
@@ -625,6 +634,27 @@ const String &MpvCore::get_loaded_path() const {
 
 double MpvCore::get_time_pos() const {
 	return time_pos;
+}
+
+Dictionary MpvCore::get_position_now() const {
+	// Read synchronously, at the moment of the call: the observed-property copy (get_time_pos)
+	// is only refreshed when the host drains mpv's events, once per host frame. The clock is
+	// read right after the property, so the pair is one sample. Between a load or seek and its
+	// playback restart both positions are left NaN (events queued before the command are stale).
+	Dictionary r;
+	const double nan = std::nan("");
+	r["audio_pts"] = nan;
+	r["time_pos"] = nan;
+	timespec ts{};
+	if (initialized && !position_hold && get_dispatch().get_property) {
+		double v = nan;
+		if (get_dispatch().get_property(handle, "audio-pts", MPV_FORMAT_DOUBLE, &v) >= 0) r["audio_pts"] = v;
+		v = nan;
+		if (get_dispatch().get_property(handle, "time-pos", MPV_FORMAT_DOUBLE, &v) >= 0) r["time_pos"] = v;
+	}
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	r["t_us"] = int64_t(ts.tv_sec) * 1000000 + ts.tv_nsec / 1000;
+	return r;
 }
 
 double MpvCore::get_duration() const {

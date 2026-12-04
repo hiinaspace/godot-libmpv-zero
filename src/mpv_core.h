@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cmath>
+
 #include "mini_mpv_client.h"
 
 #include <godot_cpp/variant/string.hpp>
@@ -57,6 +59,7 @@ public:
 
 	const godot::String &get_loaded_path() const;
 	double get_time_pos() const;
+	godot::Dictionary get_position_now() const;
 	double get_duration() const;
 	int get_video_width() const;
 	int get_video_height() const;
@@ -77,6 +80,7 @@ private:
 	bool initialized = false;
 	godot::String loaded_path;
 	double time_pos = 0.0;
+	bool position_hold = true;
 	double duration = 0.0;
 	double speed = 1.0;
 	bool buffering = false;
