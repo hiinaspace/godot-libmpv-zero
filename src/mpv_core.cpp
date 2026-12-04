@@ -22,6 +22,16 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
+int64_t steady_ns() {
+	return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count();
+}
+
+// mpv calls this on its own thread whenever an event is queued. Only the time is kept: the
+// event itself is drained later by poll() on the main thread, at the host's frame rate.
+void on_mpv_wakeup(void *p_ctx) {
+	static_cast<std::atomic<int64_t> *>(p_ctx)->store(steady_ns(), std::memory_order_relaxed);
+}
+
 enum ObservedProperty : uint64_t { TIME_POS = 1, DURATION, WIDTH, HEIGHT, PAUSED, EOF_REACHED, BUFFERING, SPEED, TRACKS, SUBTITLE, SEEKABLE, PARTIALLY_SEEKABLE };
 struct PropertyObservation { ObservedProperty id; const char *name; mpv_format format; };
 constexpr PropertyObservation observed_properties[] = {
@@ -45,6 +55,7 @@ struct MpvDispatch {
 	PFN_mpv_set_property_async set_property_async = nullptr;
 	PFN_mpv_wait_event wait_event = nullptr;
 	PFN_mpv_observe_property observe_property = nullptr;
+	PFN_mpv_set_wakeup_callback set_wakeup_callback = nullptr;
 	PFN_mpv_request_log_messages request_log_messages = nullptr;
 	PFN_mpv_godot_audio_set_sink set_godot_audio_sink = nullptr;
 };
@@ -113,6 +124,7 @@ bool load_mpv_dispatch(String &r_error) {
 	dispatch.set_property_async = reinterpret_cast<PFN_mpv_set_property_async>(runtime_symbol(dispatch.library, "mpv_set_property_async"));
 	dispatch.wait_event = reinterpret_cast<PFN_mpv_wait_event>(runtime_symbol(dispatch.library, "mpv_wait_event"));
 	dispatch.observe_property = reinterpret_cast<PFN_mpv_observe_property>(runtime_symbol(dispatch.library, "mpv_observe_property"));
+	dispatch.set_wakeup_callback = reinterpret_cast<PFN_mpv_set_wakeup_callback>(runtime_symbol(dispatch.library, "mpv_set_wakeup_callback"));
 	dispatch.request_log_messages = reinterpret_cast<PFN_mpv_request_log_messages>(runtime_symbol(dispatch.library, "mpv_request_log_messages"));
 	dispatch.set_godot_audio_sink = reinterpret_cast<PFN_mpv_godot_audio_set_sink>(runtime_symbol(dispatch.library, "mpv_godot_audio_set_sink"));
 
@@ -235,6 +247,9 @@ bool MpvCore::initialize() {
 
 	// Synchronous property reads can block the same thread that must service
 	// rendering. Observations arrive on the nonblocking client event queue.
+	if (get_dispatch().set_wakeup_callback) {
+		get_dispatch().set_wakeup_callback(handle, &on_mpv_wakeup, &last_wake_ns);
+	}
 	for (const auto &property : observed_properties) {
 		if (dispatch.observe_property(handle, property.id, property.name, property.format) < 0) {
 			dispatch.terminate_destroy(handle);
@@ -404,6 +419,7 @@ void MpvCore::seek(double p_seconds) {
 	}
 
 	time_pos = std::max(0.0, p_seconds);
+	time_pos_sample_ns = 0;
 	seeking = true;
 	const String seconds_string = String::num(time_pos);
 	const CharString seconds_utf8 = seconds_string.utf8();
@@ -474,6 +490,9 @@ MpvCore::PollResult MpvCore::poll() {
 							const double value = *static_cast<double *>(property->data);
 							result.position_changed |= time_pos != value;
 							time_pos = value;
+							// The newest wake-up is when the newest queued event arrived, so the
+							// sample is at least that old, not as old as this frame.
+							time_pos_sample_ns = last_wake_ns.load(std::memory_order_relaxed);
 						}
 						break;
 					case DURATION:
@@ -625,6 +644,14 @@ const String &MpvCore::get_loaded_path() const {
 
 double MpvCore::get_time_pos() const {
 	return time_pos;
+}
+
+double MpvCore::get_time_pos_age() const {
+	const int64_t sampled = time_pos_sample_ns;
+	if (sampled <= 0) {
+		return 0.0;
+	}
+	return std::max(0.0, double(steady_ns() - sampled) * 1e-9);
 }
 
 double MpvCore::get_duration() const {

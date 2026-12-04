@@ -266,6 +266,7 @@ bool MPVPlayer::set_playback_speed(double p_speed) {
 Dictionary MPVPlayer::get_playback_state() const {
 	Dictionary state;
 	state["position"] = get_playback_position();
+	state["position_age"] = mpv_core ? mpv_core->get_time_pos_age() : 0.0;
 	state["duration"] = get_duration();
 	state["seekable"] = mpv_core && mpv_core->is_seekable();
 	state["partially_seekable"] = mpv_core && mpv_core->is_partially_seekable();

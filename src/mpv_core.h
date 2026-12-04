@@ -1,5 +1,8 @@
 #pragma once
 
+#include <atomic>
+#include <cstdint>
+
 #include "mini_mpv_client.h"
 
 #include <godot_cpp/variant/string.hpp>
@@ -57,6 +60,8 @@ public:
 
 	const godot::String &get_loaded_path() const;
 	double get_time_pos() const;
+	// Seconds since mpv produced the position get_time_pos() returns (0 right after a seek).
+	double get_time_pos_age() const;
 	double get_duration() const;
 	int get_video_width() const;
 	int get_video_height() const;
@@ -77,6 +82,8 @@ private:
 	bool initialized = false;
 	godot::String loaded_path;
 	double time_pos = 0.0;
+	int64_t time_pos_sample_ns = 0;
+	std::atomic<int64_t> last_wake_ns{0};
 	double duration = 0.0;
 	double speed = 1.0;
 	bool buffering = false;
