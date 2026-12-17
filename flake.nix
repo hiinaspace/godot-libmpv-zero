@@ -51,10 +51,10 @@
       });
       # libass picks FcConfigSetDefaultSubstitute (fontconfig 2.17, 2025) at compile time when the headers are new
       # enough, so a host with an older libfontconfig (Ubuntu 24.04 has 2.15) fails to load libass with
-      # `undefined symbol: FcConfigSetDefaultSubstitute`. FcDefaultSubstitute does the same on every version.
+      # `undefined symbol: FcConfigSetDefaultSubstitute`. FcDefaultSubstitute does the same on every version. (Quiet: the pin CI uses has an older libass without the call; the portable package gate checks the result.)
       libass-noglib = (pkgs.libass.override { harfbuzz = harfbuzz-noglib; }).overrideAttrs (old: {
         postPatch = (old.postPatch or "") + ''
-          substituteInPlace libass/ass_fontconfig.c --replace-fail "FC_VERSION >= 21700" "0"
+          substituteInPlace libass/ass_fontconfig.c --replace-quiet "FC_VERSION >= 21700" "0"
         '';
       });
       mpv-base-for = args: pkgs.callPackage
