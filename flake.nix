@@ -37,8 +37,14 @@
           ./patches/libplacebo/0001-lower-empty-synchronization-scopes.patch
         ];
       });
+      # Decode-only ffmpeg (V1, 2026-12): what Prim's co-watch path plays is demuxed and decoded,
+      # never encoded. See nix/ffmpeg-slim.nix for what is kept and why.
+      ffmpeg-slim = import ./nix/ffmpeg-slim.nix { inherit pkgs; };
       mpv-base = pkgs.callPackage
-        (nixpkgs-mpv + "/pkgs/by-name/mp/mpv-unwrapped/package.nix") { inherit libplacebo; };
+        (nixpkgs-mpv + "/pkgs/by-name/mp/mpv-unwrapped/package.nix") ({
+          inherit libplacebo;
+          ffmpeg = ffmpeg-slim;
+        } // import ./nix/mpv-slim-args.nix);
       mpv = mpv-base.overrideAttrs (old: {
         pname = "libmpv-godot";
         version = "0.42.0-godot-5f4d6211";
@@ -55,7 +61,7 @@
         '';
       });
     in {
-      packages.${system} = { inherit mpv godot godot-interop steam-audio; };
+      packages.${system} = { inherit mpv godot godot-interop steam-audio ffmpeg-slim; };
       devShells.${system}.default = pkgs.mkShell {
         packages = with pkgs; [
           cmake ninja pkg-config python3 scons patchelf binutils gdb
