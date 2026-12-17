@@ -49,7 +49,14 @@
         mesonFlags = (old.mesonFlags or [ ]) ++ [ "-Dglib=disabled" "-Dgobject=disabled" "-Dintrospection=disabled" "-Ddocs=disabled" ];
         nativeBuildInputs = builtins.filter (d: !(pkgs.lib.hasPrefix "gobject-introspection" (d.pname or d.name or "")) && !(pkgs.lib.hasPrefix "gtk-doc" (d.pname or d.name or ""))) (old.nativeBuildInputs or [ ]);
       });
-      libass-noglib = pkgs.libass.override { harfbuzz = harfbuzz-noglib; };
+      # libass picks FcConfigSetDefaultSubstitute (fontconfig 2.17, 2025) at compile time when the headers are new
+      # enough, so a host with an older libfontconfig (Ubuntu 24.04 has 2.15) fails to load libass with
+      # `undefined symbol: FcConfigSetDefaultSubstitute`. FcDefaultSubstitute does the same on every version.
+      libass-noglib = (pkgs.libass.override { harfbuzz = harfbuzz-noglib; }).overrideAttrs (old: {
+        postPatch = (old.postPatch or "") + ''
+          substituteInPlace libass/ass_fontconfig.c --replace-fail "FC_VERSION >= 21700" "0"
+        '';
+      });
       mpv-base-for = args: pkgs.callPackage
         (nixpkgs-mpv + "/pkgs/by-name/mp/mpv-unwrapped/package.nix") ({ inherit libplacebo; } // args);
       mkMpv = base: base.overrideAttrs (old: {
