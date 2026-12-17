@@ -40,6 +40,15 @@
       # Decode-only ffmpeg (V1, 2026-12): what Prim's co-watch path plays is demuxed and decoded,
       # never encoded. See nix/ffmpeg-slim.nix for what is kept and why.
       ffmpeg-slim = import ./nix/ffmpeg-slim.nix { inherit pkgs; };
+      # libass's text shaper without glib. harfbuzz only uses glib for its optional GLib/GObject glue, which
+      # libass does not call; with it, the runtime shipped libglib (1.5 MB, plus pcre2 and libffi) whose
+      # glibc 2.43 `free_sized`/`free_aligned_sized` calls do not resolve on Ubuntu 24.04 (V2 round).
+      harfbuzz-noglib = pkgs.harfbuzz.overrideAttrs (old: {
+        buildInputs = builtins.filter (d: !(pkgs.lib.hasPrefix "glib" (d.pname or d.name or ""))) (old.buildInputs or [ ]);
+        mesonFlags = (old.mesonFlags or [ ]) ++ [ "-Dglib=disabled" "-Dgobject=disabled" "-Dintrospection=disabled" "-Ddocs=disabled" ];
+        nativeBuildInputs = builtins.filter (d: !(pkgs.lib.hasPrefix "gobject-introspection" (d.pname or d.name or "")) && !(pkgs.lib.hasPrefix "gtk-doc" (d.pname or d.name or ""))) (old.nativeBuildInputs or [ ]);
+      });
+      libass-noglib = pkgs.libass.override { harfbuzz = harfbuzz-noglib; };
       mpv-base-for = args: pkgs.callPackage
         (nixpkgs-mpv + "/pkgs/by-name/mp/mpv-unwrapped/package.nix") ({ inherit libplacebo; } // args);
       mkMpv = base: base.overrideAttrs (old: {
@@ -57,7 +66,7 @@
           cp ../include/mpv/godot_audio.h ../include/mpv/render_vk.h "$dev/include/mpv/"
         '';
       });
-      mpv = mkMpv (mpv-base-for ({ ffmpeg = ffmpeg-slim; } // import ./nix/mpv-slim-args.nix));
+      mpv = mkMpv (mpv-base-for ({ ffmpeg = ffmpeg-slim; libass = libass-noglib; } // import ./nix/mpv-slim-args.nix));
       # The runtime as it was before the slim-down (nixpkgs' ffmpeg, every mpv feature): the baseline
       # the decode matrix and the size numbers are compared against. Not shipped.
       mpv-full = mkMpv (mpv-base-for { });
