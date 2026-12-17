@@ -24,7 +24,7 @@ local maxpos, subtext, vcodec, acodec, w, rate = 0, "", "", "", 0, 0
 mp.observe_property("time-pos", "number", function(_, v) if v and v > maxpos then maxpos = v end end)
 mp.observe_property("sub-text", "string", function(_, v) if v and v ~= "" then subtext = v end end)
 local function snap()
-  vcodec = mp.get_property("video-codec") or vcodec
+  vcodec = mp.get_property("video-format") or vcodec
   acodec = mp.get_property("audio-codec-name") or acodec
   w = mp.get_property_number("video-params/w") or w
   rate = mp.get_property_number("audio-params/samplerate") or rate
@@ -34,7 +34,7 @@ mp.add_periodic_timer(0.2, snap)
 mp.register_event("shutdown", function()
   snap()
   local d = mp.get_property_number("duration") or 0
-  print("PRIMCHECK " .. utils.format_json({maxpos = maxpos, duration = d, sub = subtext, v = vcodec, a = acodec, w = w, rate = rate}))
+  mp.msg.warn("PRIMCHECK " .. utils.format_json({maxpos = maxpos, duration = d, sub = subtext, v = vcodec, a = acodec, w = w, rate = rate}))
 end)
 """
 
@@ -56,7 +56,7 @@ V = {  # name -> (ffmpeg video args, expected mpv decoder substring)
     "prores": (["-c:v", "prores_ks", "-profile:v", "0"], "prores"),
     "wmv2": (["-c:v", "wmv2"], "wmv2"),
     "mjpeg": (["-c:v", "mjpeg", "-pix_fmt", "yuvj420p"], "mjpeg"),
-    "h263": (["-c:v", "h263p"], "h263"),
+    "flv1": (["-c:v", "flv"], "flv"),
 }
 A = {  # name -> (ffmpeg audio args, expected decoder substring)
     "aac": (["-c:a", "aac"], "aac"),
@@ -66,7 +66,7 @@ A = {  # name -> (ffmpeg audio args, expected decoder substring)
     "flac": (["-c:a", "flac"], "flac"),
     "ac3": (["-c:a", "ac3"], "ac3"),
     "eac3": (["-c:a", "eac3"], "eac3"),
-    "dts": (["-c:a", "dca", "-strict", "-2"], "dca"),
+    "dts": (["-c:a", "dca", "-strict", "-2"], "dts"),
     "alac": (["-c:a", "alac"], "alac"),
     "pcm": (["-c:a", "pcm_s16le"], "pcm"),
     "mp2": (["-c:a", "mp2"], "mp2"),
@@ -95,7 +95,7 @@ CASES = [
     ("webm av1+opus", "webm", "av1", "opus"),
     # avi, flv, ts, mpg, ogv, wmv
     ("avi mpeg4+mp3", "avi", "mpeg4", "mp3"), ("avi mpeg4+ac3", "avi", "mpeg4", "ac3"), ("avi mjpeg+pcm", "avi", "mjpeg", "pcm"),
-    ("flv h264+aac", "flv", "h264", "aac"), ("flv h263+mp3", "flv", "h263", "mp3"),
+    ("flv h264+aac", "flv", "h264", "aac"), ("flv flv1+mp3", "flv", "flv1", "mp3"),
     ("ts h264+aac", "ts", "h264", "aac"), ("ts hevc+ac3", "ts", "hevc", "ac3"), ("ts mpeg2+mp2", "ts", "mpeg2", "mp2"),
     ("mpg mpeg1+mp2", "mpg", "mpeg1", "mp2"),
     ("ogv theora+vorbis", "ogv", "theora", "vorbis"), ("wmv wmv2+wmav2", "wmv", "wmv2", "wmav2"),
@@ -119,10 +119,11 @@ def run(cmd, **kw):
 
 
 def gen(ffmpeg, out, v, a, extra=()):
-    cmd = [ffmpeg, "-y", "-loglevel", "error", "-t", "1.5"]
+    cmd = [ffmpeg, "-y", "-loglevel", "error"]
     if v:
         cmd += ["-f", "lavfi", "-i", "testsrc2=size=160x90:rate=25"]
     cmd += ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"]
+    cmd += ["-t", "1.5"]
     if v:
         cmd += V[v][0]
     cmd += A[a][0] + list(extra) + [str(out)]
@@ -137,7 +138,7 @@ BAD = re.compile(r"Could not open codec|Error while decoding|Failed to open|Unsu
 
 def play(mpv, lua, target, extra=()):
     cmd = [mpv, "--no-config", "--vo=null", "--ao=null", "--msg-level=all=warn,lua=info,cplayer=info", "--hwdec=no",
-           "--script=" + str(lua), "--sid=auto", "--tls-verify=no", *extra, str(target)]
+           "--script=" + str(lua), "--tls-verify=no", *extra, str(target)]
     p = run(cmd, timeout=60)
     out = p.stdout + p.stderr
     m = re.search(r"PRIMCHECK (\{.*\})", out)
@@ -222,14 +223,14 @@ def main():
         srt = work / "sub.srt"
         srt.write_text(SRT)
         f = work / f"{re.sub('[^a-z0-9]+', '_', name)}.{ext}"
-        cmd = [a.ffmpeg, "-y", "-loglevel", "error", "-t", "1.5", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=25",
+        cmd = [a.ffmpeg, "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=25",
                "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-i", str(srt),
-               "-map", "0:v", "-map", "1:a", "-map", "2:s", *V["h264"][0], *A["aac"][0], *sargs, str(f)]
+               "-map", "0:v", "-map", "1:a", "-map", "2:s", "-t", "1.5", *V["h264"][0], *A["aac"][0], *sargs, str(f)]
         p = run(cmd)
         if p.returncode != 0:
             record(name, [f"sample not generated: {p.stderr.strip()[-200:]}"])
             continue
-        rc, info, out = play(a.mpv, lua, f)
+        rc, info, out = play(a.mpv, lua, f, ["--sid=1"])
         record(name, check(name, rc, info, out, "h264", "aac", sub=True))
     # external subtitle files next to a video: srt and ass
     if not a.only or "external" in a.only:
@@ -255,8 +256,8 @@ def main():
             ("hls", ["-f", "hls", "-hls_time", "1", "-hls_list_size", "0"], net / "hls.m3u8"),
             ("dash", ["-f", "dash", "-seg_duration", "1"], net / "dash.mpd"),
         ):
-            p = run([a.ffmpeg, "-y", "-loglevel", "error", "-t", "1.5", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=25",
-                     "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", *V["h264"][0], *A["aac"][0], *args, str(out)])
+            p = run([a.ffmpeg, "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=25",
+                     "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "1.5", *V["h264"][0], *A["aac"][0], *args, str(out)])
             if p.returncode != 0:
                 record(f"{kind} segments", [f"not generated: {p.stderr.strip()[-200:]}"])
         srv, port = serve(net)

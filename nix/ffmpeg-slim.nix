@@ -25,10 +25,9 @@
   withSrt = false; withSsh = false; withRist = false; withGmp = false; withBluray = false;
   # filters/graphics/audio extras (mpv has its own libass, freetype, soxr-less swresample, zimg-less swscale)
   withAss = false; withFontconfig = false; withFreetype = false; withFribidi = false; withHarfbuzz = false;
-  withOpencl = false; withZimg = false; withSoxr = false; withOpenmpt = false;
+  withOpencl = false; withZimg = false; withRubberband = false; withDvdnav = false; withDvdread = false; withSoxr = false; withOpenmpt = false;
   # devices: capture/playback devices and v4l2 m2m hardware are not used
   withAlsa = false; withV4l2 = false;
-  buildAvdevice = false; buildFfmpeg = false; buildFfprobe = false; buildFfplay = false;
 }).overrideAttrs (old: {
   pname = "ffmpeg-slim";
   configureFlags = old.configureFlags ++ [
