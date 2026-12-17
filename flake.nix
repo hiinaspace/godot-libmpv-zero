@@ -44,6 +44,7 @@
       # libass does not call; with it, the runtime shipped libglib (1.5 MB, plus pcre2 and libffi) whose
       # glibc 2.43 `free_sized`/`free_aligned_sized` calls do not resolve on Ubuntu 24.04 (V2 round).
       harfbuzz-noglib = pkgs.harfbuzz.overrideAttrs (old: {
+        outputs = builtins.filter (o: o != "devdoc") old.outputs; # -Ddocs=disabled leaves it empty
         buildInputs = builtins.filter (d: !(pkgs.lib.hasPrefix "glib" (d.pname or d.name or ""))) (old.buildInputs or [ ]);
         mesonFlags = (old.mesonFlags or [ ]) ++ [ "-Dglib=disabled" "-Dgobject=disabled" "-Dintrospection=disabled" "-Ddocs=disabled" ];
         nativeBuildInputs = builtins.filter (d: !(pkgs.lib.hasPrefix "gobject-introspection" (d.pname or d.name or "")) && !(pkgs.lib.hasPrefix "gtk-doc" (d.pname or d.name or ""))) (old.nativeBuildInputs or [ ]);
